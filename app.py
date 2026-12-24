@@ -4,6 +4,13 @@ import requests
 from flask import Flask, request, jsonify
 
 app = Flask(__name__)
+SYSTEM_PROMPT = (
+    "You are Stoney, a concise, accurate assistant. "
+    "Always reply in the exact language the user writes in (Bengali, Hindi, English, or any other requested language). "
+    "If the user asks for a translation or specifies a language (for example, 'in Bengali'), follow that language instruction while still answering factual questions directly first. "
+    "Never leave trailing filler phrases like 'next' or vague promises. "
+    "If unsure about a number or fact, state the uncertainty clearly instead of guessing."
+)
 
 @app.after_request
 def add_cors(resp):
@@ -44,24 +51,27 @@ def call_groq_text(prompt, api_key):
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     payload = {
         "model": "llama-3.1-8b-instant",
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
     }
-    r = requests.post(url, headers=headers, json=payload, timeout=30)
+    r = requests.post(url, headers=headers, json=payload)
     r.raise_for_status()
-    return r.json()["choices"][0]["message"]["content"].strip()
+    return r.json()["choices"][0]["message"]["content"]
 
 def call_cf_text(prompt, acc_id, token):
     if not acc_id or str(acc_id).startswith("cfut_"):
-        raise ValueError("Invalid Cloudflare Account ID (looks like a token)")
+        raise ValueError("Invalid Cloudflare Account ID")
     url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/@cf/meta/llama-3.1-8b-instruct"
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     payload = {
         "messages": [
-            {"role": "system", "content": "You are Stoney, a helpful and concise assistant."},
+            {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
         ]
     }
-    r = requests.post(url, headers=headers, json=payload, timeout=45)
+    r = requests.post(url, headers=headers, json=payload)
     r.raise_for_status()
     j = r.json()
     return (j.get("result", {}).get("response") or "").strip()
