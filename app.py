@@ -95,7 +95,14 @@ def call_cf_image(prompt, acc_id, token):
     if "application/json" in ctype:
         data = r.json()
         img_b64 = (data.get("result") or {}).get("image") or ""
-        return f"data:image/png;base64,{img_b64}"
+        raw = base64.b64decode(img_b64) if img_b64 else b""
+        if raw[:3] == b"\xff\xd8\xff":
+            mime = "image/jpeg"
+        elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+            mime = "image/webp"
+        else:
+            mime = "image/png"
+        return f"data:{mime};base64,{img_b64}"
     raw = r.content
     if raw[:3] == b"\xff\xd8\xff":
         mime = "image/jpeg"
