@@ -149,7 +149,7 @@ def ask():
 
     if cf_acc and cf_tok:
         try:
-            return jsonify({"reply": call_cf_text(prompt, cf_acc, cf_tok), "provider": "cloudflare", "status": "ok"})
+            return jsonify({"reply": call_cf_text(prompt, cf_acc, cf_tok), "provider": "cloudflare", "fallback_errors": errors, "status": "ok"})
         except Exception as e:
             errors.append(f"cloudflare: {e}")
 
