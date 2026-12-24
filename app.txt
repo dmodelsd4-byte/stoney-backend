@@ -1,0 +1,139 @@
+import base64
+import os
+import requests
+from flask import Flask, request, jsonify
+
+app = Flask(__name__)
+
+@app.after_request
+def add_cors(resp):
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    return resp
+
+def extract_prompt(req):
+    data = req.get_json(silent=True) or {}
+    msgs = data.get("messages")
+    if isinstance(msgs, list):
+        for m in reversed(msgs):
+            if isinstance(m, dict) and m.get("role") == "user":
+                c = m.get("content") or m.get("text")
+                if isinstance(c, str) and c.strip():
+                    return c.strip()
+    for k in ("prompt", "message", "text", "input", "query", "content"):
+        v = data.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return (req.args.get("q") or req.args.get("prompt") or "").strip()
+
+def call_gemini_text(prompt, api_key):
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=30)
+    r.raise_for_status()
+    j = r.json()
+    return (
+        j.get("candidates", [{}])[0]
+        .get("content", {})
+        .get("parts", [{}])[0]
+        .get("text", "")
+    ).strip()
+
+def call_groq_text(prompt, api_key):
+    url = "https://api.groq.com/openai/v1/chat/completions"
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    payload = {
+        "model": "llama-3.3-70b-versatile",
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    r = requests.post(url, headers=headers, json=payload, timeout=30)
+    r.raise_for_status()
+    return r.json()["choices"][0]["message"]["content"].strip()
+
+def call_cf_text(prompt, acc_id, token):
+    url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/@cf/meta/llama-3.1-8b-instruct"
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    payload = {
+        "messages": [
+            {"role": "system", "content": "You are Stoney, a helpful and concise assistant."},
+            {"role": "user", "content": prompt},
+        ]
+    }
+    r = requests.post(url, headers=headers, json=payload, timeout=45)
+    r.raise_for_status()
+    j = r.json()
+    return (j.get("result", {}).get("response") or "").strip()
+
+def call_cf_image(prompt, acc_id, token):
+    url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/@cf/stabilityai/stable-diffusion-xl-base-1.0"
+    headers = {"Authorization": f"Bearer {token}"}
+    r = requests.post(url, headers=headers, json={"prompt": prompt}, timeout=60)
+    r.raise_for_status()
+    b64 = base64.b64encode(r.content).decode("utf-8")
+    return f"data:image/png;base64,{b64}"
+
+@app.route("/health", methods=["GET"])
+def health():
+    return jsonify({
+        "ok": True,
+        "gemini": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+        "groq": bool(os.environ.get("GROQ_API_KEY", "").strip()),
+        "cloudflare_ai": bool(
+            os.environ.get("CF_ACCOUNT_ID", "").strip()
+            and os.environ.get("CF_API_TOKEN", "").strip()
+        ),
+    })
+
+@app.route("/image", methods=["POST", "OPTIONS"])
+def image_route():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    prompt = extract_prompt(request)
+    if not prompt:
+        return jsonify({"error": "Image prompt empty"}), 400
+    acc_id = os.environ.get("CF_ACCOUNT_ID", "").strip()
+    token = os.environ.get("CF_API_TOKEN", "").strip()
+    if not (acc_id and token):
+        return jsonify({"error": "CF_ACCOUNT_ID or CF_API_TOKEN missing"}), 400
+    try:
+        img = call_cf_image(prompt, acc_id, token)
+        return jsonify({"provider": "cloudflare", "image": img, "status": "ok"})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/ask", methods=["GET", "POST", "OPTIONS"])
+def ask():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    prompt = extract_prompt(request)
+    if not prompt:
+        return jsonify({"reply": "Prompt empty", "status": "empty_prompt"}), 400
+
+    gem = os.environ.get("GEMINI_API_KEY", "").strip()
+    groq = os.environ.get("GROQ_API_KEY", "").strip()
+    cf_acc = os.environ.get("CF_ACCOUNT_ID", "").strip()
+    cf_tok = os.environ.get("CF_API_TOKEN", "").strip()
+    errors = []
+
+    if gem.startswith("AIza"):
+        try:
+            return jsonify({"reply": call_gemini_text(prompt, gem), "provider": "gemini", "status": "ok"})
+        except Exception as e:
+            errors.append(f"gemini: {e}")
+
+    if groq:
+        try:
+            return jsonify({"reply": call_groq_text(prompt, groq), "provider": "groq", "status": "ok"})
+        except Exception as e:
+            errors.append(f"groq: {e}")
+
+    if cf_acc and cf_tok:
+        try:
+            return jsonify({"reply": call_cf_text(prompt, cf_acc, cf_tok), "provider": "cloudflare", "status": "ok"})
+        except Exception as e:
+            errors.append(f"cloudflare: {e}")
+
+    return jsonify({"reply": " | ".join(errors) or "No valid key", "status": "error"}), 500
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8000)
