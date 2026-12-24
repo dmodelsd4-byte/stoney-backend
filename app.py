@@ -51,6 +51,8 @@ def call_groq_text(prompt, api_key):
     return r.json()["choices"][0]["message"]["content"].strip()
 
 def call_cf_text(prompt, acc_id, token):
+    if not acc_id or str(acc_id).startswith("cfut_"):
+        raise ValueError("Invalid Cloudflare Account ID (looks like a token)")
     url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/@cf/meta/llama-3.1-8b-instruct"
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     payload = {
