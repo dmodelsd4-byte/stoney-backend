@@ -86,10 +86,16 @@ def call_cf_text(prompt, acc_id, token):
     return (j.get("result", {}).get("response") or "").strip()
 
 def call_cf_image(prompt, acc_id, token):
-    url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/@cf/stabilityai/stable-diffusion-xl-base-1.0"
+    model = os.environ.get("CF_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip() or "@cf/black-forest-labs/flux-1-schnell"
+    url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/{model}"
     headers = {"Authorization": f"Bearer {token}"}
     r = requests.post(url, headers=headers, json={"prompt": prompt}, timeout=60)
     r.raise_for_status()
+    ctype = (r.headers.get("Content-Type") or "").lower()
+    if "application/json" in ctype:
+        data = r.json()
+        img_b64 = (data.get("result") or {}).get("image") or ""
+        return f"data:image/png;base64,{img_b64}"
     b64 = base64.b64encode(r.content).decode("utf-8")
     return f"data:image/png;base64,{b64}"
 
