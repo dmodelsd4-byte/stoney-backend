@@ -118,6 +118,7 @@ import uuid
 JOBS = {}
 
 @app.route("/jobs", methods=["POST", "OPTIONS"])
+@app.route("/ask/jobs", methods=["POST", "OPTIONS"])
 def create_job():
     if request.method == "OPTIONS":
         return ("", 204)
@@ -152,6 +153,7 @@ def create_job():
     return jsonify(job), 200
 
 @app.route("/jobs/<job_id>", methods=["GET", "OPTIONS"])
+@app.route("/ask/jobs/<job_id>", methods=["GET", "OPTIONS"])
 def get_job(job_id):
     if request.method == "OPTIONS":
         return ("", 204)
