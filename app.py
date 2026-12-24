@@ -96,8 +96,15 @@ def call_cf_image(prompt, acc_id, token):
         data = r.json()
         img_b64 = (data.get("result") or {}).get("image") or ""
         return f"data:image/png;base64,{img_b64}"
-    b64 = base64.b64encode(r.content).decode("utf-8")
-    return f"data:image/png;base64,{b64}"
+    raw = r.content
+    if raw[:3] == b"\xff\xd8\xff":
+        mime = "image/jpeg"
+    elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        mime = "image/webp"
+    else:
+        mime = "image/png"
+    b64 = base64.b64encode(raw).decode("utf-8")
+    return f"data:{mime};base64,{b64}"
 
 @app.route("/health", methods=["GET"])
 def health():
