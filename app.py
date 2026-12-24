@@ -113,6 +113,53 @@ def call_cf_image(prompt, acc_id, token):
     b64 = base64.b64encode(raw).decode("utf-8")
     return f"data:{mime};base64,{b64}"
 
+import uuid
+
+JOBS = {}
+
+@app.route("/jobs", methods=["POST", "OPTIONS"])
+def create_job():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    payload = request.get_json(silent=True) or {}
+    kind = (payload.get("kind") or payload.get("type") or "image").strip().lower()
+    prompt = (payload.get("prompt") or "").strip()
+    if not prompt:
+        return jsonify({"error": "empty_prompt"}), 400
+    if kind == "video":
+        return jsonify({"error": "video_not_supported", "message": "Video generation is not enabled on free backend"}), 501
+
+    acc_id = os.environ.get("CF_ACCOUNT_ID", "").strip()
+    token = os.environ.get("CF_API_TOKEN", "").strip()
+    if not acc_id or not token:
+        return jsonify({"error": "cloudflare_not_configured"}), 500
+
+    try:
+        img_data_url = call_cf_image(prompt, acc_id, token)
+    except Exception as e:
+        return jsonify({"error": "image_failed", "detail": str(e)}), 502
+
+    job_id = str(uuid.uuid4())
+    job = {
+        "id": job_id,
+        "job_id": job_id,
+        "status": "completed",
+        "kind": "image",
+        "image": img_data_url,
+        "result_url": img_data_url,
+    }
+    JOBS[job_id] = job
+    return jsonify(job), 200
+
+@app.route("/jobs/<job_id>", methods=["GET", "OPTIONS"])
+def get_job(job_id):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    job = JOBS.get(job_id)
+    if not job:
+        return jsonify({"error": "job_not_found"}), 404
+    return jsonify(job), 200
+
 @app.route("/health", methods=["GET"])
 def health():
     return jsonify({
